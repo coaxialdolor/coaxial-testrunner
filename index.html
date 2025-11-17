@@ -556,6 +556,31 @@
     
     function handleWebSocketMessage(data) {
       switch(data.type) {
+        case 'steps-loaded':
+          if (data.runId == currentRunId && Array.isArray(data.steps)) {
+            testSteps = data.steps.map((name, index) => ({
+              number: index + 1,
+              name,
+              status: 'pending'
+            }));
+            renderSteps();
+            updateProgress(0, testSteps.length);
+            addLog('info', `Loaded ${testSteps.length} steps for current test`);
+          }
+          break;
+        case 'step-complete':
+          if (data.runId == currentRunId) {
+            updateStepStatus(data.stepNumber, data.status, data.duration, data.error);
+            const completed = testSteps.filter(step => step.status === 'passed' || step.status === 'failed').length;
+            updateProgress(completed, testSteps.length);
+          }
+          break;
+        case 'test-complete':
+          if (data.runId == currentRunId && data.status) {
+            const finalStatus = data.status === 'passed' ? 'passed' : 'failed';
+            updateStatus(finalStatus, finalStatus === 'passed' ? 'Test passed' : 'Test failed');
+          }
+          break;
         case 'tests-loaded':
           const testSelect = document.getElementById('testSelect');
           testSelect.innerHTML = '<option value="">Select a test...</option>';

@@ -20,6 +20,23 @@ const wss = new WebSocket.Server({ server });
 app.use(express.json());
 app.use(express.static(__dirname));
 
+wss.on('connection', (socket) => {
+  socket.on('message', (message) => {
+    try {
+      const data = JSON.parse(message.toString());
+      if (!data || !data.type) {
+        return;
+      }
+      // Relay reporter updates (step tracker) to all clients
+      if (['steps-loaded', 'step-complete', 'test-complete', 'log'].includes(data.type)) {
+        broadcast(data);
+      }
+    } catch (err) {
+      console.error('[WS] Failed to handle incoming message:', err.message);
+    }
+  });
+});
+
 let currentTestProcess = null;
 let currentBackendProcess = null;
 let runIdCounter = 1;

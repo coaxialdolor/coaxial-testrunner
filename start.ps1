@@ -23,10 +23,10 @@ Write-Host "Checking port 9324..." -ForegroundColor Yellow
 $portInUse = Get-NetTCPConnection -LocalPort 9324 -ErrorAction SilentlyContinue
 if ($portInUse) {
     Write-Host "⚠️  Port 9324 is in use. Clearing..." -ForegroundColor Yellow
-    $processes = Get-NetTCPConnection -LocalPort 9324 -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique
-    foreach ($pid in $processes) {
+$processes = Get-NetTCPConnection -LocalPort 9324 -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique
+foreach ($processId in $processes) {
         try {
-            Stop-Process -Id $pid -Force -ErrorAction SilentlyContinue
+        Stop-Process -Id $processId -Force -ErrorAction SilentlyContinue
         } catch {
             # Ignore errors
         }
