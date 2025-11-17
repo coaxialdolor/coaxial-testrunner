@@ -1,0 +1,15 @@
+{
+  "name": "coaxial-testrunner",
+  "version": "1.0.0",
+  "description": "Standalone Test Runner for Playwright Tests",
+  "main": "server.cjs",
+  "scripts": {
+    "start": "node server.cjs",
+    "dev": "node server.cjs"
+  },
+  "dependencies": {
+    "express": "^4.18.2",
+    "ws": "^8.14.2"
+  }
+}
+
