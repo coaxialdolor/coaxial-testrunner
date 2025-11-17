@@ -90,6 +90,92 @@ function isWsl() {
          (process.env.WSL_DISTRO_NAME || process.env.WSLENV);
 }
 
+function sanitizeInputPath(input) {
+  if (!input || typeof input !== 'string') return input;
+  return input.trim().replace(/^["']+|["']+$/g, '');
+}
+
+function convertWindowsDriveToWsl(inputPath) {
+  if (!inputPath) return inputPath;
+  const match = inputPath.match(/^([A-Za-z]):[\\/](.*)$/);
+  if (!match) return inputPath;
+  const drive = match[1].toLowerCase();
+  const rest = match[2].replace(/\\/g, '/');
+  return `/mnt/${drive}/${rest}`;
+}
+
+function convertUncWslToWsl(inputPath) {
+  if (!inputPath) return inputPath;
+  // Handle both \\wsl$\Distro\path and \\wsl.localhost\Distro\path
+  const uncPattern = /^\\\\wsl(?:\.localhost)?\\[^\\]+\\?/i;
+  if (!uncPattern.test(inputPath)) return inputPath;
+  const withoutPrefix = inputPath.replace(/^\\\\wsl(?:\.localhost)?\\[^\\]+/, '');
+  const normalized = withoutPrefix.replace(/\\/g, '/');
+  if (!normalized.startsWith('/')) {
+    return '/' + normalized;
+  }
+  return normalized;
+}
+
+function convertWslPathToWindows(inputPath) {
+  if (!inputPath) return inputPath;
+  if (inputPath.startsWith('/mnt/')) {
+    const match = inputPath.match(/^\/mnt\/([a-z])\/(.*)$/i);
+    if (!match) return inputPath;
+    const drive = match[1].toUpperCase();
+    const rest = match[2].replace(/\//g, '\\');
+    return `${drive}:\\${rest}`;
+  }
+  if (inputPath.startsWith('/home/')) {
+    const distro = process.env.WSL_DISTRO_NAME || 'Ubuntu';
+    return `\\\\wsl.localhost\\${distro}${inputPath.replace(/\//g, '\\')}`;
+  }
+  return inputPath;
+}
+
+function normalizeDirectoryInput(rawDirectory) {
+  const directory = sanitizeInputPath(rawDirectory);
+  if (!directory) {
+    return { resolved: null, display: rawDirectory, converted: false };
+  }
+
+  const runningOnWindows = isWindows();
+  const runningInWsl = isWsl();
+  let resolved = directory;
+  let converted = false;
+  let conversionNote = null;
+
+  if (runningInWsl) {
+    if (/^[A-Za-z]:[\\/]/.test(resolved)) {
+      const before = resolved;
+      resolved = convertWindowsDriveToWsl(resolved);
+      converted = true;
+      conversionNote = `Converted Windows path "${before}" to WSL path "${resolved}"`;
+    } else if (resolved.startsWith('\\\\wsl')) {
+      const before = resolved;
+      resolved = convertUncWslToWsl(resolved);
+      converted = true;
+      conversionNote = `Converted UNC path "${before}" to WSL path "${resolved}"`;
+    }
+  } else if (runningOnWindows) {
+    if (resolved.startsWith('/mnt/') || resolved.startsWith('/home/')) {
+      const before = resolved;
+      resolved = convertWslPathToWindows(resolved);
+      converted = true;
+      conversionNote = `Converted WSL path "${before}" to Windows path "${resolved}"`;
+    }
+  }
+
+  // Normalize slashes for current platform
+  if (runningOnWindows) {
+    resolved = resolved.replace(/\//g, path.sep);
+  } else {
+    resolved = resolved.replace(/\\/g, '/');
+  }
+
+  return { resolved, display: directory, converted, conversionNote };
+}
+
 // Adapt command for WSL if needed
 function adaptCommandForWsl(command, projectPath) {
   if (!command) return command;
@@ -189,13 +275,25 @@ function stopBackend() {
 // Get test files from selected directory
 app.post('/api/set-test-directory', (req, res) => {
   const { directory } = req.body;
+  const normalized = normalizeDirectoryInput(directory);
   
-  if (!directory || !fs.existsSync(directory)) {
-    return res.status(400).json({ error: 'Directory does not exist' });
+  if (!normalized.resolved) {
+    return res.status(400).json({ error: 'Directory not provided' });
+  }
+
+  if (!fs.existsSync(normalized.resolved)) {
+    const detail = normalized.resolved !== directory 
+      ? ` (resolved to ${normalized.resolved})`
+      : '';
+    return res.status(400).json({ error: `Directory does not exist${detail}` });
   }
   
-  testProjectPath = directory;
+  testProjectPath = normalized.resolved;
   saveConfig();
+
+  if (normalized.conversionNote) {
+    broadcast({ type: 'log', level: 'info', message: normalized.conversionNote });
+  }
   
   // Find test files
   const testFiles = [];
@@ -222,9 +320,14 @@ app.post('/api/set-test-directory', (req, res) => {
       }
     }
     
-    findTestFiles(directory);
+    findTestFiles(testProjectPath);
     broadcast({ type: 'tests-loaded', tests: testFiles });
-    res.json({ success: true, tests: testFiles, directory });
+    res.json({ 
+      success: true, 
+      tests: testFiles, 
+      directory: normalized.display,
+      resolvedDirectory: normalized.resolved
+    });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
